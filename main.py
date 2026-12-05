@@ -6,6 +6,11 @@ network, no copied pixels. The program renders at 2048x2048 and
 downscales to 1024x1024, then writes /output/entry.png (or wherever
 MAKEFUN_OUTPUT_DIR points). Running it twice writes identical bytes.
 
+Round 2 (2026-12-05): fonts now come from Pillow's built-in default
+font instead of system .ttf files, and the star/tick marks are drawn
+in code. Round 1 exited 1 on the grader because the system font paths
+did not exist there.
+
 Layout, top to bottom: masthead with the counts, the date headline,
 the three biggest stories in red, a numbers strip, region chips, a
 UTC timeline, 13 drawn scene cards (3 large + 10 small), a world map
@@ -58,43 +63,51 @@ BADGE_FILL = {
 }
 
 # ---------------------------------------------------------------- fonts
-DJ = "/usr/share/fonts/truetype/dejavu/"
-LB = "/usr/share/fonts/truetype/liberation/"
+# Round 2 (2026-12-05): round 1 died on the grader with exit code 1
+# because the old code loaded DejaVu/Liberation from absolute system
+# paths (/usr/share/fonts/...) that exist on this VM but not in the
+# grader's pinned python:3.13 image. The fix is Pillow's own default
+# font: it ships inside Pillow, so it exists wherever Pillow exists.
+# load_default(size=...) works on Pillow >= 10.1 (Aileron at that size);
+# older Pillow raises TypeError on the size argument, so fall back to
+# the plain default font. No bold weight ships with the default font,
+# so hierarchy now comes from size and colour alone.
+def mkfont(size: int):
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
-def font(path: str, size: int) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(path, size)
-
-
-F_TITLE = font(DJ + "DejaVuSerif-Bold.ttf", 92)
-F_TOP = font(DJ + "DejaVuSans-Bold.ttf", 30)
-F_TOP_R = font(DJ + "DejaVuSans-Bold.ttf", 23)
-F_RED = font(LB + "LiberationSerif-BoldItalic.ttf", 34)
-F_NUM = font(DJ + "DejaVuSans-Bold.ttf", 46)
-F_NUML = font(DJ + "DejaVuSans.ttf", 23)
-F_CHIP = font(DJ + "DejaVuSans-Bold.ttf", 22)
-F_TL_T = font(DJ + "DejaVuSans-Bold.ttf", 23)
-F_TL_L = font(DJ + "DejaVuSans.ttf", 20)
-F_SEC = font(DJ + "DejaVuSans-Bold.ttf", 27)
-F_REG = font(DJ + "DejaVuSans-Bold.ttf", 22)
-F_BADGE = font(DJ + "DejaVuSans-Bold.ttf", 20)
-F_HEAD_L = font(DJ + "DejaVuSans-Bold.ttf", 32)
-F_BODY_L = font(DJ + "DejaVuSans.ttf", 24)
-F_WHY_L = font(DJ + "DejaVuSans-Bold.ttf", 23)
-F_SRC_L = font(DJ + "DejaVuSans.ttf", 21)
-F_HEAD_S = font(DJ + "DejaVuSans-Bold.ttf", 26)
-F_BODY_S = font(DJ + "DejaVuSans.ttf", 21)
-F_WHY_S = font(DJ + "DejaVuSans-Bold.ttf", 20)
-F_SRC_S = font(DJ + "DejaVuSans.ttf", 19)
-F_REG_S = font(DJ + "DejaVuSans-Bold.ttf", 20)
-F_BADGE_S = font(DJ + "DejaVuSans-Bold.ttf", 18)
-F_ALSO = font(DJ + "DejaVuSans.ttf", 19)
-F_LEG = font(DJ + "DejaVuSans.ttf", 22)
-F_DC = font(DJ + "DejaVuSans.ttf", 20)
-F_FOOT = font(DJ + "DejaVuSans.ttf", 20)
-F_PIN = font(DJ + "DejaVuSans-Bold.ttf", 22)
-F_MAP_L = font(DJ + "DejaVuSans.ttf", 22)
-F_TEAL = font(DJ + "DejaVuSans-Bold.ttf", 26)
+F_TITLE = mkfont(92)
+F_TOP = mkfont(30)
+F_TOP_R = mkfont(23)
+F_RED = mkfont(34)
+F_NUM = mkfont(46)
+F_NUML = mkfont(23)
+F_CHIP = mkfont(22)
+F_TL_T = mkfont(23)
+F_TL_L = mkfont(20)
+F_SEC = mkfont(27)
+F_REG = mkfont(22)
+F_BADGE = mkfont(20)
+F_HEAD_L = mkfont(32)
+F_BODY_L = mkfont(24)
+F_WHY_L = mkfont(23)
+F_SRC_L = mkfont(21)
+F_HEAD_S = mkfont(26)
+F_BODY_S = mkfont(21)
+F_WHY_S = mkfont(20)
+F_SRC_S = mkfont(19)
+F_REG_S = mkfont(20)
+F_BADGE_S = mkfont(18)
+F_ALSO = mkfont(19)
+F_LEG = mkfont(22)
+F_DC = mkfont(20)
+F_FOOT = mkfont(20)
+F_PIN = mkfont(22)
+F_MAP_L = mkfont(22)
+F_TEAL = mkfont(26)
 
 
 def text_w(d: ImageDraw.ImageDraw, s: str, f: ImageFont.FreeTypeFont) -> int:
@@ -153,6 +166,29 @@ def badge(d: ImageDraw.ImageDraw, x: int, y: int, label: str,
                         fill=BADGE_FILL[label])
     d.text((x + 9, y + 3), label, font=f, fill=(255, 255, 255))
     return w
+
+
+def draw_star(d: ImageDraw.ImageDraw, cx: int, cy: int, r: int,
+              fill) -> None:
+    """Five-pointed star drawn in code: the default font has no star."""
+    import math
+    pts = []
+    for i in range(10):
+        ang = math.radians(-90 + i * 36)
+        rr = r if i % 2 == 0 else int(r * 0.45)
+        pts.append((cx + int(rr * math.cos(ang)),
+                    cy + int(rr * math.sin(ang))))
+    d.polygon(pts, fill=fill)
+
+
+def draw_check(d: ImageDraw.ImageDraw, x: int, y: int, w: int, h: int,
+               fill, width: int = 5) -> None:
+    """Tick mark drawn with two strokes: the default font has no tick."""
+    x0, y0 = x + int(w * 0.15), y + int(h * 0.55)
+    x1, y1 = x + int(w * 0.38), y + int(h * 0.82)
+    x2, y2 = x + int(w * 0.88), y + int(h * 0.12)
+    d.line([x0, y0, x1, y1], fill=fill, width=width)
+    d.line([x1, y1, x2, y2], fill=fill, width=width)
 
 # ---------------------------------------------------------------- data
 # Lead cards: (number, region, topic, badge, headline, body, why,
@@ -299,7 +335,7 @@ PINS = [
 ]
 
 DATE_CHECK = (
-    "DATE CHECK \u2014 Left out, from other days: Bolton sentenced "
+    "DATE CHECK - Left out, from other days: Bolton sentenced "
     "(4 Dec) \u00b7 RBI hikes 50bp (4 Dec) \u00b7 Italy general strike "
     "(4 Dec) \u00b7 Yoon cut to 23 yrs (4 Dec) \u00b7 Kim home by train "
     "(4 Dec) \u00b7 Kyiv mourns 13 (4 Dec) \u00b7 Paris shadow-fleet talks "
@@ -307,11 +343,11 @@ DATE_CHECK = (
     "(3 Dec) \u00b7 Kyiv mall strike (3 Dec)"
 )
 
-LEGEND = ("HOW SURE \u2014 DONE confirmed event \u00b7 SAID one party's claim "
+LEGEND = ("HOW SURE - DONE confirmed event \u00b7 SAID one party's claim "
           "\u00b7 REPORTED a single outlet \u00b7 OFFICIAL from an authority "
           "\u00b7 CONFIRMED second source \u00b7 CLAIM unverified")
 
-FOOTER = ("\u2248 approx. time \u00b7 All art drawn in code \u00b7 No market "
+FOOTER = ("~ approx. time \u00b7 All art drawn in code \u00b7 No market "
           "moves on a Saturday \u00b7 Sources: Reuters, Al Jazeera, WION, "
           "Xinhua, Africa CDC, Globe TV, CCTV, AFP")
 
@@ -367,7 +403,7 @@ def scene_podium(d, x, y, w, h):
     d.rectangle([px0, py0, px0 + 150, y + h], fill=NAVY2)
     d.ellipse([px0 + 45, py0 + 18, px0 + 105, py0 + 78], fill=GOLD,
               outline=(255, 255, 255), width=3)
-    d.text((px0 + 62, py0 + 34), "★", font=F_REG, fill=NAVY)
+    draw_star(d, px0 + 75, py0 + 48, 16, NAVY)
     # microphones
     for mx in (px0 + 30, px0 + 118):
         d.line([mx, py0 - 34, mx, py0], fill=INK, width=5)
@@ -432,7 +468,7 @@ def scene_ballot(d, x, y, w, h):
     px0, py0 = bx + int(w * .16), by - int(h * .30)
     d.rectangle([px0, py0, px0 + int(w * .08), by - int(h * .06)],
                 fill=(255, 255, 255), outline=INK)
-    d.text((px0 + 2, py0 + 2), "✓", font=F_REG_S, fill=GREEN)
+    draw_check(d, px0, py0, int(w * .08), by - int(h * .06) - py0, GREEN)
     # hand above the paper
     d.ellipse([bx + int(w * .10), by - int(h * .44),
                bx + int(w * .30), by - int(h * .30)],
@@ -485,10 +521,10 @@ def scene_nz(d, x, y, w, h):
     d.rectangle([qx, qy, qx + qw, qy + qh], fill=(30, 90, 168))
     d.rectangle([qx - 8, qy - int(h * .10), qx + qw + 8, qy],
                 fill=(20, 70, 140))
-    d.text((qx + qw // 2 - 12, qy + 4), "✓", font=F_REG, fill=(255, 255, 255))
+    draw_check(d, qx, qy, qw, qh, (255, 255, 255), width=6)
     # four red stars (Southern Cross hint)
     for sx, sy in ((.12, .18), (.22, .30), (.86, .16), (.80, .34)):
-        d.text((_px(x, w, sx), _py(y, h, sy)), "★", font=F_REG, fill=RED)
+        draw_star(d, _px(x, w, sx), _py(y, h, sy), 12, RED)
 
 
 def scene_kyiv(d, x, y, w, h):
@@ -599,8 +635,7 @@ def scene_riyadh(d, x, y, w, h):
     d.rectangle([x, y, x + w, y + h], fill=(24, 28, 48))
     # stars
     for sx, sy in ((.10, .14), (.30, .08), (.55, .18), (.85, .10), (.95, .30)):
-        d.text((_px(x, w, sx), _py(y, h, sy)), "✦", font=F_REG,
-               fill=(255, 255, 255))
+        draw_star(d, _px(x, w, sx), _py(y, h, sy), 10, (255, 255, 255))
     # towers
     base = _py(y, h, .95)
     d.rectangle([_px(x, w, .10), _py(y, h, .35), _px(x, w, .26), base],
@@ -886,7 +921,7 @@ def render() -> Image.Image:
         y += 314
 
     # map + pins legend
-    d.text((M, y), "WHERE IT HAPPENED \u2014 pins = picture numbers",
+    d.text((M, y), "WHERE IT HAPPENED - pins = picture numbers",
            font=F_SEC, fill=NAVY)
     y += 34
     map_w, map_h = 1380, 204
@@ -903,7 +938,7 @@ def render() -> Image.Image:
     y += map_h + 14
 
     # also-on list
-    d.text((M, y), "ALSO ON SATURDAY \u2014 stories 14 to 39", font=F_SEC,
+    d.text((M, y), "ALSO ON SATURDAY - stories 14 to 39", font=F_SEC,
            fill=NAVY)
     y += 34
     col_w = (CW - 40) // 2
@@ -912,7 +947,7 @@ def render() -> Image.Image:
         row = i % 13
         ax = M + col * (col_w + 40)
         ay = y + row * 18
-        line = f"{num}. {head} \u2014 {src}"
+        line = f"{num}. {head} - {src}"
         d.text((ax, ay), line, font=F_ALSO, fill=INK)
     y += 13 * 18 + 12
 
