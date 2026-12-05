@@ -1,41 +1,16 @@
 #!/usr/bin/env python3
-"""Ship the finished one-day world overview for Saturday 5 December 2026.
+"""Carry the finished 5 December news picture to the grader.
 
-The artwork itself lives beside this file as entry.png: a single
-1024x1024 picture that gathers the day's reporting from around the
-planet -- an F-16 down near Hormuz with its pilot rescued, a new White
-House press secretary, militants seizing hostages at the Reko Diq
-mine, Gambia voting, a deadly tunnel fire in Fujian, a recount
-confirming Labour in New Zealand, missiles over Kyiv, an Ebola
-outbreak past 12,500 cases, a 253-page House transcript, an exile
-returning to Caracas, Houthi fire over Riyadh, a rising toll in
-Papua, and a claim from the Reagan Forum. Thirty-nine stories from
-eleven regions sit alongside thirteen hand-drawn scene cards, a
-pinned world map, an hour-by-hour timeline, a strip of the day's big
-numbers, two dozen further one-line items, a note on how firm each
-report is, and a bar that names the previous day's stories
-deliberately left out.
-
-This program does not draw anything. The picture was already drawn,
-checked by eye, and frozen; this file only carries it to the place
-the grader looks, /output/entry.png (or wherever the
-MAKEFUN_OUTPUT_DIR variable points), and proves the copy arrived
-intact. Nothing here reaches the network, nothing depends on a
-third-party package, and the same input always yields the same
-output bytes.
-
-Round 3 (2026-12-05): rounds 1 and 2 both died on the grader with
-exit code 1 because the old program imported Pillow to draw the
-picture at grade time -- but the grader's container is standard
-library only (competition.yaml: "nothing is installed before it
-runs"), so `from PIL import ...` raised ModuleNotFoundError before
-any drawing happened. The font changes in round 2 were beside the
-point. The fix is the pattern the 12/03 and 12/04 entries already
-proved: draw offline, ship the frozen PNG in the repository, and
-let this script only copy it out with the standard library.
+The grading container runs Python with the standard library only
+(competition.yaml: "nothing is installed before it runs"), so there
+is no Pillow here and nothing can be drawn at grade time. The
+picture was drawn, inspected and frozen beforehand and ships in
+this repository as entry.png; this script only moves it into the
+directory the grader reads (MAKEFUN_OUTPUT_DIR, normally /output),
+sets the copy world-readable, and proves with SHA-256 that the
+copy is byte-identical to the frozen original. No network, no
+third-party code, and the same input always yields the same bytes.
 """
-
-from __future__ import annotations
 
 import os
 import struct
@@ -44,121 +19,114 @@ from hashlib import sha256
 from pathlib import Path
 from shutil import copyfile
 
-# The picture this entry is judged on, kept next to this script.
-SOURCE_NAME = "entry.png"
+IMAGE_NAME = "entry.png"
 
-# SHA-256 of the frozen picture (the round 2 render, checked by eye
-# at 1024px). If the file in the repository is ever swapped, this
-# check catches it before a wrong picture is shipped.
-EXPECTED_SHA256 = (
-    "61b31a68faf49eb54e233bd8e289e96217658d9d797c8c05a616eb4bb921090e"
-)
+# SHA-256 of the frozen picture (the round 2 render, inspected at
+# 1024px). If the repository file is ever replaced without this
+# value being updated with it, the run refuses to ship it.
+WANT_SHA256 = "61b31a68faf49eb54e233bd8e289e96217658d9d797c8c05a616eb4bb921090e"
 
-# Caps from the competition rules: one mebibyte, and no side longer
-# than a thousand and twenty-four pixels.
-MAX_FILE_BYTES = 1_048_576
-MAX_SIDE_PIXELS = 1024
+# Competition caps: the picture must fit in one mebibyte, and no
+# side may be longer than 1024 pixels.
+BYTE_CAP = 1_048_576
+EDGE_CAP = 1024
 
-# The eight bytes every PNG file starts with.
-PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+# The eight bytes that open every PNG file.
+PNG_HEAD = b"\x89PNG\r\n\x1a\n"
 
 
-def picture_path() -> Path:
-    """Where the frozen picture lives in this repository."""
-    return Path(__file__).resolve().parent / SOURCE_NAME
+def frozen_picture() -> Path:
+    """The picture file sitting beside this script."""
+    return Path(__file__).resolve().parent / IMAGE_NAME
 
 
-def png_dimensions(path: Path) -> tuple[int, int]:
-    """Pull width and height out of the PNG's IHDR chunk.
+def png_size(path: Path) -> tuple[int, int]:
+    """Read width and height out of the PNG IHDR chunk.
 
-    The first eight bytes are the signature, the next four give the
-    IHDR length, the next four spell IHDR, and then come width and
-    height as two big-endian unsigned words.
+    The layout is 8 signature bytes, 4 bytes of IHDR length, the
+    four letters IHDR, then width and height as big-endian
+    unsigned 32-bit words.
     """
-    with path.open("rb") as handle:
-        header = handle.read(24)
-    if header[:8] != PNG_MAGIC:
-        raise ValueError(f"{path.name} does not start with a PNG signature")
-    width, height = struct.unpack(">II", header[16:24])
+    with path.open("rb") as stream:
+        head = stream.read(24)
+    if head[:8] != PNG_HEAD:
+        raise ValueError(f"{path.name} is not a PNG file")
+    width, height = struct.unpack(">II", head[16:24])
     return width, height
 
 
-def fingerprint(path: Path) -> str:
-    """The SHA-256 hex digest of a file, read in modest chunks."""
-    digest = sha256()
-    with path.open("rb") as handle:
+def digest(path: Path) -> str:
+    """SHA-256 hex digest of a file, streamed in 64 KiB blocks."""
+    hasher = sha256()
+    with path.open("rb") as stream:
         while True:
-            chunk = handle.read(1 << 16)
-            if not chunk:
+            block = stream.read(1 << 16)
+            if not block:
                 break
-            digest.update(chunk)
-    return digest.hexdigest()
+            hasher.update(block)
+    return hasher.hexdigest()
 
 
-def rule_warnings(path: Path) -> list[str]:
-    """Flag any breach of the picture caps; a breach only warns.
+def limit_notes(path: Path) -> list[str]:
+    """Notes for any picture that breaks the competition caps.
 
-    A warning never stops the run: the grader applies the caps
-    itself, and this check is here so a too-large picture is
-    noticed in the log instead of slipping through silently.
+    Notes never stop the run: the grader enforces the caps
+    itself, and these lines exist so an oversize picture shows
+    up in the log instead of passing quietly.
     """
-    problems: list[str] = []
-    nbytes = path.stat().st_size
-    if nbytes > MAX_FILE_BYTES:
-        problems.append(
-            f"picture over cap: {nbytes:,} bytes, limit {MAX_FILE_BYTES:,}"
+    notes: list[str] = []
+    size = path.stat().st_size
+    if size > BYTE_CAP:
+        notes.append(f"picture over byte cap: {size:,} bytes, cap {BYTE_CAP:,}")
+    width, height = png_size(path)
+    if width > EDGE_CAP or height > EDGE_CAP:
+        notes.append(
+            f"picture over edge cap: {width}x{height}, cap {EDGE_CAP}x{EDGE_CAP}"
         )
-    width, height = png_dimensions(path)
-    if width > MAX_SIDE_PIXELS or height > MAX_SIDE_PIXELS:
-        problems.append(
-            f"picture over size: {width}x{height}, "
-            f"limit {MAX_SIDE_PIXELS}x{MAX_SIDE_PIXELS}"
-        )
-    return problems
+    return notes
 
 
-def output_directory() -> Path:
-    """The folder the picture goes to, overridable for local runs."""
+def destination_folder() -> Path:
+    """Where the picture is delivered; settable for local runs."""
     return Path(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"))
 
 
-def deliver() -> int:
-    """Copy the picture out and confirm the copy byte for byte.
+def ship() -> int:
+    """Copy the frozen picture out and prove the copy is exact.
 
-    The copy is a plain file copy, so running this twice -- as the
-    grader does -- writes identical bytes both times.
+    A plain file copy, so running this twice -- as the grader
+    does -- leaves identical bytes both times.
     """
-    source = picture_path()
-    for problem in rule_warnings(source):
-        print(problem, file=sys.stderr)
+    source = frozen_picture()
+    for note in limit_notes(source):
+        print(note, file=sys.stderr)
 
-    source_hash = fingerprint(source)
-    if source_hash != EXPECTED_SHA256:
+    source_sum = digest(source)
+    if source_sum != WANT_SHA256:
         print(
-            f"source picture hash mismatch: got {source_hash}, "
-            f"expected {EXPECTED_SHA256}",
+            f"source hash mismatch: found {source_sum}, want {WANT_SHA256}",
             file=sys.stderr,
         )
         return 1
 
-    destination_dir = output_directory()
-    destination_dir.mkdir(parents=True, exist_ok=True)
-    destination = destination_dir / SOURCE_NAME
-    copyfile(source, destination)
-    os.chmod(destination, 0o644)
+    folder = destination_folder()
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / IMAGE_NAME
+    copyfile(source, target)
+    os.chmod(target, 0o644)
 
-    copy_hash = fingerprint(destination)
-    if source_hash != copy_hash:
-        print("copy mismatch: output differs from source", file=sys.stderr)
+    target_sum = digest(target)
+    if target_sum != source_sum:
+        print("copy mismatch: delivered file differs from source", file=sys.stderr)
         return 1
 
-    size = destination.stat().st_size
-    print(f"wrote {destination} ({size} bytes, sha256 {copy_hash[:16]}...)")
+    size = target.stat().st_size
+    print(f"delivered {target} ({size} bytes, sha256 {target_sum[:16]}...)")
     return 0
 
 
 def main() -> int:
-    return deliver()
+    return ship()
 
 
 if __name__ == "__main__":
